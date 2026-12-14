@@ -11,10 +11,8 @@ import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 
 import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.configuration.InvalidConfigurationException;
@@ -134,17 +132,9 @@ final class ConfigSynchronizer {
                         && !path.equals("timers")
                         && !isPathOrChild(path, "timers"));
 
-        LinkedHashSet<String> knownTimerIds = new LinkedHashSet<>();
-        Map<String, String> mazeSources = new LinkedHashMap<>();
-        Map<String, String> timerSources = new LinkedHashMap<>();
-
-        copyCanonicalTimerSection(currentConfig, target, "mazes", "mazes", mazeSources, knownTimerIds, true);
-        copyCanonicalTimerSection(currentConfig, target, "timers", "timers", timerSources, knownTimerIds, false);
-        migrateLegacyMazeCommandLists(currentConfig, target, knownTimerIds);
-
-        for (String timerId : knownTimerIds) {
-            ensureSection(target, "timers." + timerId);
-        }
+        copyCanonicalTimerSection(currentConfig, target, "mazes", true);
+        copyCanonicalTimerSection(currentConfig, target, "timers", false);
+        migrateLegacyMazeCommandLists(currentConfig, target);
 
         if (!currentConfig.contains("storage.type")) {
             target.set("storage.type", "sqlite");
@@ -174,10 +164,8 @@ final class ConfigSynchronizer {
     private void copyCanonicalTimerSection(YamlConfiguration sourceRoot,
                                            YamlConfiguration targetRoot,
                                            String sourcePath,
-                                           String targetPath,
-                                           Map<String, String> normalizedSources,
-                                           Set<String> knownTimerIds,
                                            boolean stripLegacyCommands) {
+        Map<String, String> normalizedSources = new LinkedHashMap<>();
         ConfigurationSection sourceSection = sourceRoot.getConfigurationSection(sourcePath);
         if (sourceSection == null) {
             return;
@@ -197,8 +185,7 @@ final class ConfigSynchronizer {
                         + "'. Later values may override earlier ones during migration.");
             }
 
-            knownTimerIds.add(normalized);
-
+            ensureSection(targetRoot, sourcePath + "." + normalized);
             ConfigurationSection child = sourceSection.getConfigurationSection(rawKey);
             if (child == null) {
                 continue;
@@ -208,7 +195,7 @@ final class ConfigSynchronizer {
                 if (child.isConfigurationSection(relativePath)) {
                     ConfigurationSection nestedSection = child.getConfigurationSection(relativePath);
                     if (nestedSection != null && nestedSection.getKeys(false).isEmpty()) {
-                        ensureSection(targetRoot, targetPath + "." + normalized + "." + relativePath);
+                        ensureSection(targetRoot, sourcePath + "." + normalized + "." + relativePath);
                     }
                     continue;
                 }
@@ -218,14 +205,13 @@ final class ConfigSynchronizer {
                 }
 
                 Object value = child.get(relativePath);
-                targetRoot.set(targetPath + "." + normalized + "." + relativePath, cloneValue(value));
+                targetRoot.set(sourcePath + "." + normalized + "." + relativePath, cloneValue(value));
             }
         }
     }
 
     private void migrateLegacyMazeCommandLists(YamlConfiguration sourceRoot,
-                                               YamlConfiguration targetRoot,
-                                               Set<String> knownTimerIds) {
+                                               YamlConfiguration targetRoot) {
         ConfigurationSection mazesSection = sourceRoot.getConfigurationSection("mazes");
         if (mazesSection == null) {
             return;
@@ -236,8 +222,6 @@ final class ConfigSynchronizer {
             if (normalized == null) {
                 continue;
             }
-
-            knownTimerIds.add(normalized);
 
             ConfigurationSection mazeSection = mazesSection.getConfigurationSection(rawKey);
             if (mazeSection == null) {
