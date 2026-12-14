@@ -35,7 +35,7 @@ Designed for performance, flexibility, and admin control, it tracks active runs,
 
 ## Requirements
 - Paper 1.21.10+
-- Java 17+
+- Java 21 for Paper 1.21.10 and 1.21.11, or Java 25 for Paper 26.x. The plugin targets Java 17 bytecode.
 - PlaceholderAPI
 - One storage backend:
   - YAML (default for new installs)
