@@ -137,7 +137,7 @@ debug:
 
 ### Notes
 - `config_version` is managed by the plugin and is used for one-time upgrade syncs.
-- Timer IDs are defined under `timers`. They are case-insensitive and can contain ASCII letters, numbers, underscores and hyphens.
+- Timer IDs are defined under `timers`. Use 1 to 64 characters. Letters (A-Z), numbers, underscores and hyphens are allowed. IDs are case-insensitive.
 - Admin commands reject timer IDs that are not listed under `timers`, even if the same ID appears under `mazes` or `leaderboards.per_timer`.
 - `mazes.<timerId>.exit_location` controls where players are teleported on cancel or relog handling.
 - Legacy `mazes.<timerId>.relog-commands` and `mazes.<timerId>.logout-commands` are migrated into `timers.<timerId>` on upgrade.

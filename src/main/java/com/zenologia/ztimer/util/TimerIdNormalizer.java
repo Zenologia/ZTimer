@@ -5,8 +5,8 @@ import java.util.regex.Pattern;
 
 public final class TimerIdNormalizer {
 
-    private static final Pattern VALID_ID = Pattern.compile("[a-zA-Z0-9_-]+");
-    public static final String RULES = "Use only ASCII letters, digits, underscores and hyphens.";
+    private static final Pattern VALID_ID = Pattern.compile("[a-zA-Z0-9_-]{1,64}");
+    public static final String RULES = "Use 1 to 64 characters (ASCII letters, digits, underscores and hyphens).";
 
     private TimerIdNormalizer() {
     }
