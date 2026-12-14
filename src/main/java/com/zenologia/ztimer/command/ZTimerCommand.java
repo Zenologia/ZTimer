@@ -337,14 +337,20 @@ public class ZTimerCommand implements CommandExecutor, TabCompleter {
 
     @Override
     public List<String> onTabComplete(CommandSender sender, Command command, String alias, String[] args) {
+        boolean admin = sender.hasPermission("ztimer.admin");
+        boolean selfCancel = sender instanceof Player && sender.hasPermission("ztimer.cancel.self");
         if (args.length == 1) {
-            List<String> subs = new ArrayList<>();
-            subs.add("start");
-            subs.add("stop");
-            subs.add("reset");
-            subs.add("cancel");
-            subs.add("reload");
-            return partial(subs, args[0]);
+            if (admin) {
+                return partial(List.of("start", "stop", "reset", "cancel", "reload"), args[0]);
+            }
+            return selfCancel ? partial(List.of("cancel"), args[0]) : Collections.emptyList();
+        }
+
+        if (!admin) {
+            if (selfCancel && args.length == 2 && args[0].equalsIgnoreCase("cancel")) {
+                return tabCompleteTimerIds(args[1]);
+            }
+            return Collections.emptyList();
         }
 
         if (args.length == 2) {
