@@ -136,6 +136,7 @@ debug:
 ```
 
 ### Notes
+- `formatting.time_pattern` defaults to `mm:ss`. A run lasting one hour, one minute and one second shows as `61:01`. Set it to `HH:mm:ss` to show `01:01:01` instead.
 - `config_version` is managed by the plugin and is used for one-time upgrade syncs.
 - Timer IDs are defined under `timers`. Use 1 to 64 characters. Letters (A-Z), numbers, underscores and hyphens are allowed. IDs are case-insensitive.
 - PlaceholderAPI reserves the prefixes `global_`, `millis_` and `seconds_`. If an existing ID starts with one of them, choose a new ID before upgrading. ZTimer won't rename stored scores for you.
