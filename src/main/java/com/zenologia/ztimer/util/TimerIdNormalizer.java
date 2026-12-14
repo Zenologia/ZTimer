@@ -1,32 +1,20 @@
 package com.zenologia.ztimer.util;
 
+import java.util.Locale;
+import java.util.regex.Pattern;
+
 public final class TimerIdNormalizer {
+
+    private static final Pattern VALID_ID = Pattern.compile("[a-zA-Z0-9_-]+");
+    public static final String RULES = "Use only ASCII letters, digits, underscores and hyphens.";
 
     private TimerIdNormalizer() {
     }
 
-    /**
-     * Normalize a timer ID according to the spec:
-     * - lowercase
-     * - keep only [a-z0-9_-]
-     * - return null if result is empty
-     */
     public static String normalize(String input) {
-        if (input == null) return null;
-        String lower = input.toLowerCase(java.util.Locale.ROOT);
-        StringBuilder sb = new StringBuilder(lower.length());
-        for (int i = 0; i < lower.length(); i++) {
-            char c = lower.charAt(i);
-            if ((c >= 'a' && c <= 'z')
-                    || (c >= '0' && c <= '9')
-                    || c == '_'
-                    || c == '-') {
-                sb.append(c);
-            }
-        }
-        if (sb.length() == 0) {
+        if (input == null || !VALID_ID.matcher(input).matches()) {
             return null;
         }
-        return sb.toString();
+        return input.toLowerCase(Locale.ROOT);
     }
 }

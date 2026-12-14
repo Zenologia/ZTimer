@@ -165,7 +165,6 @@ final class ConfigSynchronizer {
                                            YamlConfiguration targetRoot,
                                            String sourcePath,
                                            boolean stripLegacyCommands) {
-        Map<String, String> normalizedSources = new LinkedHashMap<>();
         ConfigurationSection sourceSection = sourceRoot.getConfigurationSection(sourcePath);
         if (sourceSection == null) {
             return;
@@ -173,18 +172,6 @@ final class ConfigSynchronizer {
 
         for (String rawKey : sourceSection.getKeys(false)) {
             String normalized = TimerIdNormalizer.normalize(rawKey);
-            if (normalized == null) {
-                plugin.getLogger().warning("Skipping " + sourcePath + "." + rawKey
-                        + " during config migration because it normalizes to an empty timer ID.");
-                continue;
-            }
-
-            String previousSource = normalizedSources.putIfAbsent(normalized, sourcePath + "." + rawKey);
-            if (previousSource != null && !previousSource.equals(sourcePath + "." + rawKey)) {
-                plugin.getLogger().warning("Multiple " + sourcePath + " entries normalize to timer ID '" + normalized
-                        + "'. Later values may override earlier ones during migration.");
-            }
-
             ensureSection(targetRoot, sourcePath + "." + normalized);
             ConfigurationSection child = sourceSection.getConfigurationSection(rawKey);
             if (child == null) {
@@ -219,10 +206,6 @@ final class ConfigSynchronizer {
 
         for (String rawKey : mazesSection.getKeys(false)) {
             String normalized = TimerIdNormalizer.normalize(rawKey);
-            if (normalized == null) {
-                continue;
-            }
-
             ConfigurationSection mazeSection = mazesSection.getConfigurationSection(rawKey);
             if (mazeSection == null) {
                 continue;
@@ -388,11 +371,50 @@ final class ConfigSynchronizer {
         YamlConfiguration configuration = new YamlConfiguration();
         String contents = Files.readString(file.toPath(), StandardCharsets.UTF_8);
         try {
+            if (file.equals(configFile)) {
+                validateTimerIds(contents);
+            }
             configuration.loadFromString(contents);
         } catch (InvalidConfigurationException ex) {
             throw new InvalidConfigurationException(file.getName() + ": " + ex.getMessage(), ex);
         }
         return configuration;
+    }
+
+    private void validateTimerIds(String contents) throws InvalidConfigurationException {
+        // Preserve literal dots in YAML keys until every timer ID has been checked.
+        YamlConfiguration yaml = new YamlConfiguration();
+        yaml.options().pathSeparator('\u001f');
+        yaml.loadFromString(contents);
+        List<String> invalid = new ArrayList<>();
+        checkIds(yaml.getConfigurationSection("timers"), invalid);
+        checkIds(yaml.getConfigurationSection("mazes"), invalid);
+        ConfigurationSection leaderboards = yaml.getConfigurationSection("leaderboards");
+        if (leaderboards != null) {
+            checkIds(leaderboards.getConfigurationSection("per_timer"), invalid);
+        }
+        if (!invalid.isEmpty()) {
+            throw new InvalidConfigurationException("Invalid timer IDs: " + String.join(", ", invalid)
+                    + ". " + TimerIdNormalizer.RULES);
+        }
+    }
+
+    private void checkIds(ConfigurationSection section, List<String> invalid) {
+        if (section == null) {
+            return;
+        }
+        Map<String, String> seen = new LinkedHashMap<>();
+        for (String key : section.getKeys(false)) {
+            String id = TimerIdNormalizer.normalize(key);
+            if (id == null) {
+                invalid.add(section.getName() + "." + key);
+            } else {
+                String existing = seen.putIfAbsent(id, key);
+                if (existing != null) {
+                    invalid.add(section.getName() + "." + key + " duplicates " + existing);
+                }
+            }
+        }
     }
 
     private void targetToFile(YamlConfiguration configuration, File targetFile) throws IOException {

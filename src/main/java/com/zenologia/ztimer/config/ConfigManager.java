@@ -81,9 +81,7 @@ public class ConfigManager {
         if (perTimerSection != null) {
             for (String key : perTimerSection.getKeys(false)) {
                 String normalizedId = TimerIdNormalizer.normalize(key);
-                if (normalizedId != null && !normalizedId.isEmpty()) {
-                    perTimerTopN.put(normalizedId, perTimerSection.getInt(key));
-                }
+                perTimerTopN.put(normalizedId, perTimerSection.getInt(key));
             }
         }
 
@@ -92,11 +90,6 @@ public class ConfigManager {
         if (mazesSection != null) {
             for (String key : mazesSection.getKeys(false)) {
                 String normalizedId = TimerIdNormalizer.normalize(key);
-                if (normalizedId == null || normalizedId.isEmpty()) {
-                    plugin.getLogger().warning("Maze key '" + key + "' normalized to empty; skipping.");
-                    continue;
-                }
-
                 ConfigurationSection exitSection = mazesSection.getConfigurationSection(key + ".exit_location");
                 if (exitSection == null) {
                     continue;
@@ -136,10 +129,6 @@ public class ConfigManager {
         if (timersSection != null) {
             for (String key : timersSection.getKeys(false)) {
                 String normalizedId = TimerIdNormalizer.normalize(key);
-                if (normalizedId == null || normalizedId.isEmpty()) {
-                    plugin.getLogger().warning("Timer key '" + key + "' normalized to empty; skipping.");
-                    continue;
-                }
                 ids.add(normalizedId);
             }
         }
