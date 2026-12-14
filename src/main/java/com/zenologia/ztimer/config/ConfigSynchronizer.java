@@ -42,17 +42,20 @@ final class ConfigSynchronizer {
 
     record Settings(YamlConfiguration config, YamlConfiguration messages) {}
 
-    public static Settings synchronize(ZTimerPlugin plugin) {
-        return new ConfigSynchronizer(plugin).synchronizeInternal();
+    public static Settings synchronize(ZTimerPlugin plugin, boolean startup) {
+        return new ConfigSynchronizer(plugin).synchronizeInternal(startup);
     }
 
-    private Settings synchronizeInternal() {
+    private Settings synchronizeInternal(boolean startup) {
         try {
             Files.createDirectories(dataFolder.toPath());
-            YamlConfiguration currentConfig = loadFileConfiguration(configFile);
             YamlConfiguration currentMessages = messagesFile.exists()
                     ? loadFileConfiguration(messagesFile)
                     : new YamlConfiguration();
+            if (startup && !configFile.exists()) {
+                plugin.saveDefaultConfig();
+            }
+            YamlConfiguration currentConfig = loadFileConfiguration(configFile);
             int currentVersion = currentConfig.getInt("config_version", 1);
             if (currentVersion > CURRENT_CONFIG_VERSION) {
                 plugin.getLogger().warning("Config version " + currentVersion

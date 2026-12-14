@@ -37,8 +37,13 @@ public class ZTimerPlugin extends JavaPlugin {
             return;
         }
 
-        saveDefaultConfig();
-        this.configManager = new ConfigManager(this);
+        try {
+            this.configManager = new ConfigManager(this);
+        } catch (IllegalStateException ex) {
+            getLogger().severe(ex.getMessage());
+            Bukkit.getPluginManager().disablePlugin(this);
+            return;
+        }
 
         try {
             this.storage = Storage.create(this, configManager);

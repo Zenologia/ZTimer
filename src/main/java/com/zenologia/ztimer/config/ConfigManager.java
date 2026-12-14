@@ -68,7 +68,7 @@ public class ConfigManager {
 
     public void reload() {
         // Parse both files before replacing either half of the running configuration.
-        ConfigSynchronizer.Settings settings = ConfigSynchronizer.synchronize(plugin);
+        ConfigSynchronizer.Settings settings = ConfigSynchronizer.synchronize(plugin, config == null);
         this.config = settings.config();
         this.messagesConfig = settings.messages();
 
