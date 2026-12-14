@@ -40,50 +40,43 @@ final class ConfigSynchronizer {
         this.messagesFile = new File(dataFolder, "messages.yml");
     }
 
-    public static void synchronize(ZTimerPlugin plugin) {
-        new ConfigSynchronizer(plugin).synchronizeInternal();
+    record Settings(YamlConfiguration config, YamlConfiguration messages) {}
+
+    public static Settings synchronize(ZTimerPlugin plugin) {
+        return new ConfigSynchronizer(plugin).synchronizeInternal();
     }
 
-    private void synchronizeInternal() {
+    private Settings synchronizeInternal() {
         try {
-            if (!dataFolder.exists() && !dataFolder.mkdirs()) {
-                plugin.getLogger().warning("Could not create plugin data folder for config synchronization.");
-                return;
-            }
-
-            if (!configFile.exists()) {
-                return;
-            }
-
+            Files.createDirectories(dataFolder.toPath());
             YamlConfiguration currentConfig = loadFileConfiguration(configFile);
+            YamlConfiguration currentMessages = messagesFile.exists()
+                    ? loadFileConfiguration(messagesFile)
+                    : new YamlConfiguration();
             int currentVersion = currentConfig.getInt("config_version", 1);
             if (currentVersion > CURRENT_CONFIG_VERSION) {
                 plugin.getLogger().warning("Config version " + currentVersion
                         + " is newer than this build supports. Skipping automatic config migration.");
-                return;
+                return new Settings(currentConfig, currentMessages);
             }
 
             YamlConfiguration defaultConfig = loadBundledConfiguration("config.yml");
             YamlConfiguration finalConfig = buildConfigTarget(currentConfig, defaultConfig);
-
-            YamlConfiguration currentMessages = messagesFile.exists()
-                    ? loadFileConfiguration(messagesFile)
-                    : new YamlConfiguration();
             YamlConfiguration defaultMessages = loadBundledConfiguration("messages.yml");
             YamlConfiguration finalMessages = buildMessagesTarget(currentConfig, currentMessages, defaultMessages);
 
-            FileWritePlan configPlan = createWritePlan(configFile, finalConfig);
-            FileWritePlan messagesPlan = createWritePlan(messagesFile, finalMessages);
+            Settings settings = new Settings(finalConfig, finalMessages);
+            FileWritePlan configPlan = createWritePlan(configFile, currentConfig, finalConfig);
+            FileWritePlan messagesPlan = createWritePlan(messagesFile, currentMessages, finalMessages);
             if (!configPlan.shouldWrite && !messagesPlan.shouldWrite) {
-                return;
+                return settings;
             }
 
             String timestamp = LocalDateTime.now().format(BACKUP_STAMP);
-            prepareWritePlan(configPlan, timestamp);
-            prepareWritePlan(messagesPlan, timestamp);
-
             List<FileWritePlan> appliedPlans = new ArrayList<>();
             try {
+                prepareWritePlan(configPlan, timestamp);
+                prepareWritePlan(messagesPlan, timestamp);
                 applyWritePlan(configPlan);
                 if (configPlan.shouldWrite) {
                     appliedPlans.add(configPlan);
@@ -111,9 +104,9 @@ final class ConfigSynchronizer {
                     plugin.getLogger().info("Created messages.yml from bundled defaults.");
                 }
             }
-        } catch (Exception ex) {
-            plugin.getLogger().severe("Failed to synchronize config files: " + ex.getMessage());
-            ex.printStackTrace();
+            return settings;
+        } catch (IOException | InvalidConfigurationException ex) {
+            throw new IllegalStateException("Failed to load ZTimer configuration: " + ex.getMessage(), ex);
         }
     }
 
@@ -269,20 +262,10 @@ final class ConfigSynchronizer {
         targetRoot.set(canonicalPath, new ArrayList<>(commands));
     }
 
-    private FileWritePlan createWritePlan(File targetFile, YamlConfiguration targetConfig) {
-        boolean targetExists = targetFile.exists();
-        boolean shouldWrite = !targetExists;
-        if (!shouldWrite) {
-            try {
-                YamlConfiguration current = loadFileConfiguration(targetFile);
-                shouldWrite = !flattenConfiguration(current).equals(flattenConfiguration(targetConfig));
-            } catch (IOException | InvalidConfigurationException ex) {
-                plugin.getLogger().warning("Could not compare " + targetFile.getName()
-                        + " before sync. Rewriting it using bundled defaults.");
-                shouldWrite = true;
-            }
-        }
-        return new FileWritePlan(targetFile, targetConfig, targetExists, shouldWrite);
+    private FileWritePlan createWritePlan(File targetFile, YamlConfiguration current, YamlConfiguration target) {
+        boolean exists = targetFile.exists();
+        boolean shouldWrite = !exists || !flattenConfiguration(current).equals(flattenConfiguration(target));
+        return new FileWritePlan(targetFile, target, exists, shouldWrite);
     }
 
     private void prepareWritePlan(FileWritePlan plan, String timestamp) throws IOException {
@@ -406,12 +389,12 @@ final class ConfigSynchronizer {
 
     private YamlConfiguration loadFileConfiguration(File file) throws IOException, InvalidConfigurationException {
         YamlConfiguration configuration = new YamlConfiguration();
-        if (!file.exists()) {
-            return configuration;
-        }
-
         String contents = Files.readString(file.toPath(), StandardCharsets.UTF_8);
-        configuration.loadFromString(contents);
+        try {
+            configuration.loadFromString(contents);
+        } catch (InvalidConfigurationException ex) {
+            throw new InvalidConfigurationException(file.getName() + ": " + ex.getMessage(), ex);
+        }
         return configuration;
     }
 

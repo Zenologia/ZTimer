@@ -285,7 +285,13 @@ public class ZTimerCommand implements CommandExecutor, TabCompleter {
             return;
         }
 
-        plugin.getConfigManager().reload();
+        try {
+            configManager.reload();
+        } catch (IllegalStateException ex) {
+            plugin.getLogger().severe(ex.getMessage());
+            sender.sendMessage(configManager.getPrefix() + configManager.getMsgReloadFailed());
+            return;
+        }
         sender.sendMessage(configManager.getPrefix() + configManager.getMsgReload());
     }
 

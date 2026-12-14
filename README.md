@@ -157,6 +157,7 @@ shared:
   all_players: "all players"
 
 errors:
+  reload_failed: "Could not reload ZTimer. Check the server log. The previous settings are still in use."
   no_permission: "You do not have permission."
   timer_not_running: "Timer &e%timer%&7 is not running for &b%player%&7."
   invalid_timer_id: "Timer ID &e%timer%&7 is not configured under timers."
