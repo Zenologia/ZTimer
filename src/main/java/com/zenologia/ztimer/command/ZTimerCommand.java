@@ -66,7 +66,7 @@ public class ZTimerCommand implements CommandExecutor, TabCompleter {
             return;
         }
 
-        if (args.length < 3) {
+        if (args.length != 3) {
             sender.sendMessage(configManager.getPrefix() + configManager.getMsgUsageStart());
             return;
         }
@@ -92,7 +92,7 @@ public class ZTimerCommand implements CommandExecutor, TabCompleter {
 
             switch (result.getType()) {
                 case STARTED:
-                    sender.sendMessage(configManager.getPrefix()
+                    sendStartMessage(sender, target, configManager.getPrefix()
                             + configManager.getMsgStart()
                             .replace("%timer%", result.getTimerId())
                             .replace("%player%", target.getName()));
@@ -104,7 +104,7 @@ public class ZTimerCommand implements CommandExecutor, TabCompleter {
                             .replace("%player%", target.getName()));
                     break;
                 case REPLACED:
-                    sender.sendMessage(configManager.getPrefix()
+                    sendStartMessage(sender, target, configManager.getPrefix()
                             + configManager.getMsgStartReplaced()
                             .replace("%timer%", result.getTimerId())
                             .replace("%previous_timer%", result.getPreviousTimerId())
@@ -113,6 +113,13 @@ public class ZTimerCommand implements CommandExecutor, TabCompleter {
                 default:
                     break;
             }
+        }
+    }
+
+    private void sendStartMessage(CommandSender sender, Player target, String message) {
+        sender.sendMessage(message);
+        if (!target.equals(sender)) {
+            target.sendMessage(message);
         }
     }
 
@@ -183,18 +190,7 @@ public class ZTimerCommand implements CommandExecutor, TabCompleter {
         }
 
         if (args.length == 3 && args[2].equalsIgnoreCase("confirm")) {
-            Bukkit.getScheduler().runTaskAsynchronously(ZTimerPlugin.getInstance(), () -> {
-                try {
-                    ZTimerPlugin.getInstance().getStorage().resetBestTimeForTimer(timerId);
-                    ZTimerPlugin.getInstance().getTimerManager().clearCachesForTimer(timerId);
-                    ZTimerPlugin.getInstance().getTimerManager().refreshLeaderboardCache(timerId);
-                } catch (Exception ex) {
-                    if (configManager.isDebugEnabled() && configManager.isDebugLogDbErrors()) {
-                        ZTimerPlugin.getInstance().getLogger().severe("Error resetting all times for timer '" + timerId + "': " + ex.getMessage());
-                        ex.printStackTrace();
-                    }
-                }
-            });
+            timerManager.resetAllTimes(timerId);
             sender.sendMessage(configManager.getPrefix()
                     + configManager.getMsgResetSuccessGlobal()
                     .replace("%timer%", timerId)
@@ -296,7 +292,14 @@ public class ZTimerCommand implements CommandExecutor, TabCompleter {
             return;
         }
 
-        plugin.getConfigManager().reload();
+        try {
+            configManager.reload();
+            timerManager.invalidateLeaderboards();
+        } catch (IllegalStateException ex) {
+            plugin.getLogger().severe(ex.getMessage());
+            sender.sendMessage(configManager.getPrefix() + configManager.getMsgReloadFailed());
+            return;
+        }
         sender.sendMessage(configManager.getPrefix() + configManager.getMsgReload());
     }
 
@@ -334,14 +337,20 @@ public class ZTimerCommand implements CommandExecutor, TabCompleter {
 
     @Override
     public List<String> onTabComplete(CommandSender sender, Command command, String alias, String[] args) {
+        boolean admin = sender.hasPermission("ztimer.admin");
+        boolean selfCancel = sender instanceof Player && sender.hasPermission("ztimer.cancel.self");
         if (args.length == 1) {
-            List<String> subs = new ArrayList<>();
-            subs.add("start");
-            subs.add("stop");
-            subs.add("reset");
-            subs.add("cancel");
-            subs.add("reload");
-            return partial(subs, args[0]);
+            if (admin) {
+                return partial(List.of("start", "stop", "reset", "cancel", "reload"), args[0]);
+            }
+            return selfCancel ? partial(List.of("cancel"), args[0]) : Collections.emptyList();
+        }
+
+        if (!admin) {
+            if (selfCancel && args.length == 2 && args[0].equalsIgnoreCase("cancel")) {
+                return tabCompleteTimerIds(args[1]);
+            }
+            return Collections.emptyList();
         }
 
         if (args.length == 2) {

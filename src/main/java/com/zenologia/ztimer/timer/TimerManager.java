@@ -5,6 +5,10 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.logging.Level;
 
 import org.bukkit.Bukkit;
 import org.bukkit.Location;
@@ -27,11 +31,13 @@ public class TimerManager {
 
     private final Map<UUID, ActiveTimer> activeTimers = new ConcurrentHashMap<>();
 
-    // Cache of best times (ms) per player+timer
-    private final Map<String, Long> bestTimeCache = new ConcurrentHashMap<>();
+    // A stop and its subsequent reset must reach storage in command order.
+    private final ExecutorService writes = Executors.newSingleThreadExecutor(task ->
+            new Thread(task, "ZTimer storage"));
+    private final Map<String, Map<UUID, Long>> bestTimeCache = new ConcurrentHashMap<>();
 
     // Leaderboard cache per timer
-    private final Map<String, List<LeaderboardEntry>> leaderboardCache = new ConcurrentHashMap<>();
+    private volatile Map<String, List<LeaderboardEntry>> leaderboardCache = new ConcurrentHashMap<>();
 
     public TimerManager(ZTimerPlugin plugin,
                         Storage storage,
@@ -43,8 +49,38 @@ public class TimerManager {
         this.pendingTeleportManager = pendingTeleportManager;
     }
 
-    private String cacheKey(UUID uuid, String timerId) {
-        return uuid.toString() + "|" + timerId;
+    @FunctionalInterface
+    private interface StorageWrite {
+        void run() throws Exception;
+    }
+
+    private void enqueue(String description, StorageWrite write) {
+        writes.execute(() -> {
+            try {
+                write.run();
+            } catch (Exception ex) {
+                plugin.getLogger().log(Level.SEVERE, "Failed to " + description + ": " + ex.getMessage(),
+                        configManager.isDebugEnabled() && configManager.isDebugLogDbErrors() ? ex : null);
+            }
+        });
+    }
+
+    public void shutdown() {
+        // Always close the connection after the last accepted write, even if the wait times out.
+        writes.execute(storage::shutdown);
+        writes.shutdown();
+        try {
+            if (!writes.awaitTermination(30, TimeUnit.SECONDS)) {
+                plugin.getLogger().warning("Still finishing queued storage updates after 30 seconds.");
+            }
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            plugin.getLogger().warning("Interrupted while waiting for storage updates.");
+        }
+    }
+
+    private Map<UUID, Long> bestTimesFor(String timerId) {
+        return bestTimeCache.computeIfAbsent(timerId, id -> new ConcurrentHashMap<>());
     }
 
     public TimerStartResult startTimer(Player player, String rawTimerId) {
@@ -90,21 +126,14 @@ public class TimerManager {
         long elapsed = active.getElapsedMillis();
         long now = System.currentTimeMillis();
 
-        Bukkit.getScheduler().runTaskAsynchronously(plugin, () -> {
-            try {
-                Long currentBest = storage.getBestTime(player.getUniqueId(), timerId);
-                boolean improved = currentBest == null || elapsed < currentBest;
-                if (improved) {
-                    storage.updateBestTime(player.getUniqueId(), player.getName(), timerId, elapsed, now);
-                    bestTimeCache.put(cacheKey(player.getUniqueId(), timerId), elapsed);
-                    refreshLeaderboardCache(timerId);
-                }
-            } catch (Exception ex) {
-                if (configManager.isDebugEnabled() && configManager.isDebugLogDbErrors()) {
-                    plugin.getLogger().severe("Error updating best time for " + player.getName() +
-                            " timer '" + timerId + "': " + ex.getMessage());
-                    ex.printStackTrace();
-                }
+        UUID uuid = player.getUniqueId();
+        String name = player.getName();
+        enqueue("save time for " + name + " on " + timerId, () -> {
+            Long currentBest = storage.getBestTime(uuid, timerId);
+            if (currentBest == null || elapsed < currentBest) {
+                storage.updateBestTime(uuid, name, timerId, elapsed, now);
+                bestTimesFor(timerId).put(uuid, elapsed);
+                refreshLeaderboardCache(timerId);
             }
         });
 
@@ -128,21 +157,22 @@ public class TimerManager {
             activeTimers.remove(player.getUniqueId());
         }
 
-        Bukkit.getScheduler().runTaskAsynchronously(plugin, () -> {
-            try {
-                storage.resetBestTime(player.getUniqueId(), timerId);
-                bestTimeCache.remove(cacheKey(player.getUniqueId(), timerId));
-                refreshLeaderboardCache(timerId);
-            } catch (Exception ex) {
-                if (configManager.isDebugEnabled() && configManager.isDebugLogDbErrors()) {
-                    plugin.getLogger().severe("Error resetting best time for " + player.getName() +
-                            " timer '" + timerId + "': " + ex.getMessage());
-                    ex.printStackTrace();
-                }
-            }
+        UUID uuid = player.getUniqueId();
+        enqueue("reset time for " + player.getName() + " on " + timerId, () -> {
+            storage.resetBestTime(uuid, timerId);
+            bestTimesFor(timerId).remove(uuid);
+            refreshLeaderboardCache(timerId);
         });
 
         return true;
+    }
+
+    public void resetAllTimes(String timerId) {
+        enqueue("reset all times on " + timerId, () -> {
+            storage.resetBestTimeForTimer(timerId);
+            clearCachesForTimer(timerId);
+            refreshLeaderboardCache(timerId);
+        });
     }
 
     public boolean cancelTimer(Player player, String rawTimerId) {
@@ -199,16 +229,18 @@ public class TimerManager {
     }
 
     public void handleJoin(Player player) {
-        // Update stored player_name on every join
-        Bukkit.getScheduler().runTaskAsynchronously(plugin, () -> {
-            try {
-                storage.updatePlayerName(player.getUniqueId(), player.getName());
-            } catch (Exception ex) {
-                if (configManager.isDebugEnabled() && configManager.isDebugLogDbErrors()) {
-                    plugin.getLogger().severe("Error updating player_name on join for " + player.getName() + ": " + ex.getMessage());
-                    ex.printStackTrace();
+        UUID uuid = player.getUniqueId();
+        String name = player.getName();
+        enqueue("update player name for " + name, () -> {
+            storage.updatePlayerName(uuid, name);
+            leaderboardCache.replaceAll((timerId, entries) -> {
+                if (entries.stream().noneMatch(entry -> entry.getPlayerUuid().equals(uuid)
+                        && !name.equals(entry.getPlayerName()))) {
+                    return entries;
                 }
-            }
+                return entries.stream().map(entry -> entry.getPlayerUuid().equals(uuid)
+                        ? new LeaderboardEntry(uuid, name, entry.getBestMillis()) : entry).toList();
+            });
         });
 
         PendingTeleport pt = pendingTeleportManager.consumePendingTeleport(player.getUniqueId());
@@ -304,26 +336,18 @@ public class TimerManager {
         if (timerId == null) {
             return null;
         }
-        String key = cacheKey(player.getUniqueId(), timerId);
-        Long cached = bestTimeCache.get(key);
-        if (cached != null) {
-            return cached;
-        }
-
-        try {
-            Long dbValue = storage.getBestTime(player.getUniqueId(), timerId);
-            if (dbValue != null) {
-                bestTimeCache.put(key, dbValue);
+        UUID uuid = player.getUniqueId();
+        // Cache a miss atomically with respect to a reset removing this player's entry.
+        return bestTimesFor(timerId).computeIfAbsent(uuid, id -> {
+            try {
+                return storage.getBestTime(id, timerId);
+            } catch (Exception ex) {
+                if (configManager.isDebugEnabled() && configManager.isDebugLogDbErrors()) {
+                    plugin.getLogger().log(Level.SEVERE, "Error fetching best time for " + id + " on " + timerId, ex);
+                }
+                return null;
             }
-            return dbValue;
-        } catch (Exception ex) {
-            if (configManager.isDebugEnabled() && configManager.isDebugLogDbErrors()) {
-                plugin.getLogger().severe("Error fetching best time for " + player.getName() +
-                        " timer '" + timerId + "': " + ex.getMessage());
-                ex.printStackTrace();
-            }
-            return null;
-        }
+        });
     }
 
     public String formatMillisOrDefault(Long millis) {
@@ -338,31 +362,29 @@ public class TimerManager {
         if (timerId == null) {
             return Collections.emptyList();
         }
-        List<LeaderboardEntry> cached = leaderboardCache.get(timerId);
-        if (cached != null) {
-            return cached;
-        }
-
-        int topN = configManager.getTopNForTimer(timerId);
-        try {
-            List<LeaderboardEntry> entries = storage.getTopN(timerId, topN);
-            leaderboardCache.put(timerId, entries);
-            return entries;
-        } catch (Exception ex) {
-            if (configManager.isDebugEnabled() && configManager.isDebugLogDbErrors()) {
-                plugin.getLogger().severe("Error loading leaderboard for timer '" + timerId + "': " + ex.getMessage());
-                ex.printStackTrace();
+        List<LeaderboardEntry> entries = leaderboardCache.computeIfAbsent(timerId, id -> {
+            try {
+                return storage.getTopN(id, configManager.getTopNForTimer(id));
+            } catch (Exception ex) {
+                if (configManager.isDebugEnabled() && configManager.isDebugLogDbErrors()) {
+                    plugin.getLogger().log(Level.SEVERE, "Error loading leaderboard for " + id, ex);
+                }
+                return null;
             }
-            return Collections.emptyList();
-        }
+        });
+        return entries == null ? Collections.emptyList() : entries;
+    }
+
+    public void invalidateLeaderboards() {
+        // A lookup already in flight can only populate the old map.
+        leaderboardCache = new ConcurrentHashMap<>();
     }
 
     public void clearCachesForTimer(String timerId) {
         if (timerId == null) {
             return;
         }
-        String suffix = "|" + timerId;
-        bestTimeCache.entrySet().removeIf(e -> e.getKey().endsWith(suffix));
+        bestTimeCache.remove(timerId);
         leaderboardCache.remove(timerId);
     }
 
@@ -371,15 +393,7 @@ public class TimerManager {
         if (timerId == null) {
             return;
         }
-        int topN = configManager.getTopNForTimer(timerId);
-        try {
-            List<LeaderboardEntry> entries = storage.getTopN(timerId, topN);
-            leaderboardCache.put(timerId, entries);
-        } catch (Exception ex) {
-            if (configManager.isDebugEnabled() && configManager.isDebugLogDbErrors()) {
-                plugin.getLogger().severe("Error refreshing leaderboard for timer '" + timerId + "': " + ex.getMessage());
-                ex.printStackTrace();
-            }
-        }
+        leaderboardCache.remove(timerId);
+        getLeaderboard(timerId);
     }
 }

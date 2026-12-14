@@ -1,6 +1,5 @@
 package com.zenologia.ztimer.config;
 
-import java.io.File;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -21,7 +20,6 @@ import com.zenologia.ztimer.util.TimerIdNormalizer;
 public class ConfigManager {
 
     private final ZTimerPlugin plugin;
-    private final File messagesFile;
 
     private FileConfiguration config;
     private YamlConfiguration messagesConfig;
@@ -47,6 +45,7 @@ public class ConfigManager {
     private String msgReset;
     private String msgCancel;
     private String msgReload;
+    private String msgReloadFailed;
     private String msgResetConfirmGlobal;
     private String msgResetSuccessGlobal;
     private String msgUsageBase;
@@ -64,14 +63,14 @@ public class ConfigManager {
 
     public ConfigManager(ZTimerPlugin plugin) {
         this.plugin = plugin;
-        this.messagesFile = new File(plugin.getDataFolder(), "messages.yml");
         reload();
     }
 
     public void reload() {
-        ConfigSynchronizer.synchronize(plugin);
-        plugin.reloadConfig();
-        this.config = plugin.getConfig();
+        // Parse both files before replacing either half of the running configuration.
+        ConfigSynchronizer.Settings settings = ConfigSynchronizer.synchronize(plugin, config == null);
+        this.config = settings.config();
+        this.messagesConfig = settings.messages();
 
         loadConfiguredTimerIds();
 
@@ -82,9 +81,7 @@ public class ConfigManager {
         if (perTimerSection != null) {
             for (String key : perTimerSection.getKeys(false)) {
                 String normalizedId = TimerIdNormalizer.normalize(key);
-                if (normalizedId != null && !normalizedId.isEmpty()) {
-                    perTimerTopN.put(normalizedId, perTimerSection.getInt(key));
-                }
+                perTimerTopN.put(normalizedId, perTimerSection.getInt(key));
             }
         }
 
@@ -93,11 +90,6 @@ public class ConfigManager {
         if (mazesSection != null) {
             for (String key : mazesSection.getKeys(false)) {
                 String normalizedId = TimerIdNormalizer.normalize(key);
-                if (normalizedId == null || normalizedId.isEmpty()) {
-                    plugin.getLogger().warning("Maze key '" + key + "' normalized to empty; skipping.");
-                    continue;
-                }
-
                 ConfigurationSection exitSection = mazesSection.getConfigurationSection(key + ".exit_location");
                 if (exitSection == null) {
                     continue;
@@ -137,10 +129,6 @@ public class ConfigManager {
         if (timersSection != null) {
             for (String key : timersSection.getKeys(false)) {
                 String normalizedId = TimerIdNormalizer.normalize(key);
-                if (normalizedId == null || normalizedId.isEmpty()) {
-                    plugin.getLogger().warning("Timer key '" + key + "' normalized to empty; skipping.");
-                    continue;
-                }
                 ids.add(normalizedId);
             }
         }
@@ -148,13 +136,11 @@ public class ConfigManager {
     }
 
     private void loadMessages() {
-        this.messagesConfig = messagesFile.exists()
-                ? YamlConfiguration.loadConfiguration(messagesFile)
-                : new YamlConfiguration();
-
         this.prefix = color(message("prefix", "&7[&bZTimer&7] "));
         this.labelAllPlayers = color(message("shared.all_players", "all players"));
 
+        this.msgReloadFailed = color(message("errors.reload_failed",
+                "Could not reload ZTimer. Check the server log. The previous settings are still in use."));
         this.msgNoPermission = color(message("errors.no_permission", "You do not have permission."));
         this.msgTimerNotRunning = color(message("errors.timer_not_running",
                 "Timer &e%timer%&7 is not running for &b%player%&7."));
@@ -299,6 +285,10 @@ public class ConfigManager {
 
     public String getMsgCancel() {
         return msgCancel;
+    }
+
+    public String getMsgReloadFailed() {
+        return msgReloadFailed;
     }
 
     public String getMsgReload() {

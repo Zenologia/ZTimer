@@ -4,16 +4,15 @@ import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 
 import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.configuration.InvalidConfigurationException;
@@ -40,50 +39,46 @@ final class ConfigSynchronizer {
         this.messagesFile = new File(dataFolder, "messages.yml");
     }
 
-    public static void synchronize(ZTimerPlugin plugin) {
-        new ConfigSynchronizer(plugin).synchronizeInternal();
+    record Settings(YamlConfiguration config, YamlConfiguration messages) {}
+
+    public static Settings synchronize(ZTimerPlugin plugin, boolean startup) {
+        return new ConfigSynchronizer(plugin).synchronizeInternal(startup);
     }
 
-    private void synchronizeInternal() {
+    private Settings synchronizeInternal(boolean startup) {
         try {
-            if (!dataFolder.exists() && !dataFolder.mkdirs()) {
-                plugin.getLogger().warning("Could not create plugin data folder for config synchronization.");
-                return;
+            Files.createDirectories(dataFolder.toPath());
+            YamlConfiguration currentMessages = messagesFile.exists()
+                    ? loadFileConfiguration(messagesFile)
+                    : new YamlConfiguration();
+            if (startup && !configFile.exists()) {
+                plugin.saveDefaultConfig();
             }
-
-            if (!configFile.exists()) {
-                return;
-            }
-
             YamlConfiguration currentConfig = loadFileConfiguration(configFile);
             int currentVersion = currentConfig.getInt("config_version", 1);
             if (currentVersion > CURRENT_CONFIG_VERSION) {
                 plugin.getLogger().warning("Config version " + currentVersion
                         + " is newer than this build supports. Skipping automatic config migration.");
-                return;
+                return new Settings(currentConfig, currentMessages);
             }
 
             YamlConfiguration defaultConfig = loadBundledConfiguration("config.yml");
             YamlConfiguration finalConfig = buildConfigTarget(currentConfig, defaultConfig);
-
-            YamlConfiguration currentMessages = messagesFile.exists()
-                    ? loadFileConfiguration(messagesFile)
-                    : new YamlConfiguration();
             YamlConfiguration defaultMessages = loadBundledConfiguration("messages.yml");
             YamlConfiguration finalMessages = buildMessagesTarget(currentConfig, currentMessages, defaultMessages);
 
-            FileWritePlan configPlan = createWritePlan(configFile, finalConfig);
-            FileWritePlan messagesPlan = createWritePlan(messagesFile, finalMessages);
+            Settings settings = new Settings(finalConfig, finalMessages);
+            FileWritePlan configPlan = createWritePlan(configFile, currentConfig, finalConfig);
+            FileWritePlan messagesPlan = createWritePlan(messagesFile, currentMessages, finalMessages);
             if (!configPlan.shouldWrite && !messagesPlan.shouldWrite) {
-                return;
+                return settings;
             }
 
             String timestamp = LocalDateTime.now().format(BACKUP_STAMP);
-            prepareWritePlan(configPlan, timestamp);
-            prepareWritePlan(messagesPlan, timestamp);
-
             List<FileWritePlan> appliedPlans = new ArrayList<>();
             try {
+                prepareWritePlan(configPlan, timestamp);
+                prepareWritePlan(messagesPlan, timestamp);
                 applyWritePlan(configPlan);
                 if (configPlan.shouldWrite) {
                     appliedPlans.add(configPlan);
@@ -111,9 +106,9 @@ final class ConfigSynchronizer {
                     plugin.getLogger().info("Created messages.yml from bundled defaults.");
                 }
             }
-        } catch (Exception ex) {
-            plugin.getLogger().severe("Failed to synchronize config files: " + ex.getMessage());
-            ex.printStackTrace();
+            return settings;
+        } catch (IOException | InvalidConfigurationException ex) {
+            throw new IllegalStateException("Failed to load ZTimer configuration: " + ex.getMessage(), ex);
         }
     }
 
@@ -137,17 +132,9 @@ final class ConfigSynchronizer {
                         && !path.equals("timers")
                         && !isPathOrChild(path, "timers"));
 
-        LinkedHashSet<String> knownTimerIds = new LinkedHashSet<>();
-        Map<String, String> mazeSources = new LinkedHashMap<>();
-        Map<String, String> timerSources = new LinkedHashMap<>();
-
-        copyCanonicalTimerSection(currentConfig, target, "mazes", "mazes", mazeSources, knownTimerIds, true);
-        copyCanonicalTimerSection(currentConfig, target, "timers", "timers", timerSources, knownTimerIds, false);
-        migrateLegacyMazeCommandLists(currentConfig, target, knownTimerIds);
-
-        for (String timerId : knownTimerIds) {
-            ensureSection(target, "timers." + timerId);
-        }
+        copyCanonicalTimerSection(currentConfig, target, "mazes", true);
+        copyCanonicalTimerSection(currentConfig, target, "timers", false);
+        migrateLegacyMazeCommandLists(currentConfig, target);
 
         if (!currentConfig.contains("storage.type")) {
             target.set("storage.type", "sqlite");
@@ -177,9 +164,6 @@ final class ConfigSynchronizer {
     private void copyCanonicalTimerSection(YamlConfiguration sourceRoot,
                                            YamlConfiguration targetRoot,
                                            String sourcePath,
-                                           String targetPath,
-                                           Map<String, String> normalizedSources,
-                                           Set<String> knownTimerIds,
                                            boolean stripLegacyCommands) {
         ConfigurationSection sourceSection = sourceRoot.getConfigurationSection(sourcePath);
         if (sourceSection == null) {
@@ -188,20 +172,7 @@ final class ConfigSynchronizer {
 
         for (String rawKey : sourceSection.getKeys(false)) {
             String normalized = TimerIdNormalizer.normalize(rawKey);
-            if (normalized == null) {
-                plugin.getLogger().warning("Skipping " + sourcePath + "." + rawKey
-                        + " during config migration because it normalizes to an empty timer ID.");
-                continue;
-            }
-
-            String previousSource = normalizedSources.putIfAbsent(normalized, sourcePath + "." + rawKey);
-            if (previousSource != null && !previousSource.equals(sourcePath + "." + rawKey)) {
-                plugin.getLogger().warning("Multiple " + sourcePath + " entries normalize to timer ID '" + normalized
-                        + "'. Later values may override earlier ones during migration.");
-            }
-
-            knownTimerIds.add(normalized);
-
+            ensureSection(targetRoot, sourcePath + "." + normalized);
             ConfigurationSection child = sourceSection.getConfigurationSection(rawKey);
             if (child == null) {
                 continue;
@@ -211,7 +182,7 @@ final class ConfigSynchronizer {
                 if (child.isConfigurationSection(relativePath)) {
                     ConfigurationSection nestedSection = child.getConfigurationSection(relativePath);
                     if (nestedSection != null && nestedSection.getKeys(false).isEmpty()) {
-                        ensureSection(targetRoot, targetPath + "." + normalized + "." + relativePath);
+                        ensureSection(targetRoot, sourcePath + "." + normalized + "." + relativePath);
                     }
                     continue;
                 }
@@ -221,14 +192,13 @@ final class ConfigSynchronizer {
                 }
 
                 Object value = child.get(relativePath);
-                targetRoot.set(targetPath + "." + normalized + "." + relativePath, cloneValue(value));
+                targetRoot.set(sourcePath + "." + normalized + "." + relativePath, cloneValue(value));
             }
         }
     }
 
     private void migrateLegacyMazeCommandLists(YamlConfiguration sourceRoot,
-                                               YamlConfiguration targetRoot,
-                                               Set<String> knownTimerIds) {
+                                               YamlConfiguration targetRoot) {
         ConfigurationSection mazesSection = sourceRoot.getConfigurationSection("mazes");
         if (mazesSection == null) {
             return;
@@ -236,12 +206,6 @@ final class ConfigSynchronizer {
 
         for (String rawKey : mazesSection.getKeys(false)) {
             String normalized = TimerIdNormalizer.normalize(rawKey);
-            if (normalized == null) {
-                continue;
-            }
-
-            knownTimerIds.add(normalized);
-
             ConfigurationSection mazeSection = mazesSection.getConfigurationSection(rawKey);
             if (mazeSection == null) {
                 continue;
@@ -269,20 +233,10 @@ final class ConfigSynchronizer {
         targetRoot.set(canonicalPath, new ArrayList<>(commands));
     }
 
-    private FileWritePlan createWritePlan(File targetFile, YamlConfiguration targetConfig) {
-        boolean targetExists = targetFile.exists();
-        boolean shouldWrite = !targetExists;
-        if (!shouldWrite) {
-            try {
-                YamlConfiguration current = loadFileConfiguration(targetFile);
-                shouldWrite = !flattenConfiguration(current).equals(flattenConfiguration(targetConfig));
-            } catch (IOException | InvalidConfigurationException ex) {
-                plugin.getLogger().warning("Could not compare " + targetFile.getName()
-                        + " before sync. Rewriting it using bundled defaults.");
-                shouldWrite = true;
-            }
-        }
-        return new FileWritePlan(targetFile, targetConfig, targetExists, shouldWrite);
+    private FileWritePlan createWritePlan(File targetFile, YamlConfiguration current, YamlConfiguration target) {
+        boolean exists = targetFile.exists();
+        boolean shouldWrite = !exists || !flattenConfiguration(current).equals(flattenConfiguration(target));
+        return new FileWritePlan(targetFile, target, exists, shouldWrite);
     }
 
     private void prepareWritePlan(FileWritePlan plan, String timestamp) throws IOException {
@@ -294,8 +248,17 @@ final class ConfigSynchronizer {
         targetToFile(plan.targetConfig, plan.tempFile);
 
         if (plan.targetExists) {
-            plan.backupFile = new File(dataFolder, plan.targetFile.getName() + ".bak-" + timestamp);
-            Files.copy(plan.targetFile.toPath(), plan.backupFile.toPath(), StandardCopyOption.REPLACE_EXISTING);
+            String name = plan.targetFile.getName() + ".bak-" + timestamp;
+            for (int i = 0; ; i++) {
+                File backup = new File(dataFolder, i == 0 ? name : name + "-" + i);
+                try {
+                    Files.copy(plan.targetFile.toPath(), backup.toPath());
+                    plan.backupFile = backup;
+                    break;
+                } catch (FileAlreadyExistsException ignored) {
+                    // Another migration ran in the same second.
+                }
+            }
         }
     }
 
@@ -406,13 +369,52 @@ final class ConfigSynchronizer {
 
     private YamlConfiguration loadFileConfiguration(File file) throws IOException, InvalidConfigurationException {
         YamlConfiguration configuration = new YamlConfiguration();
-        if (!file.exists()) {
-            return configuration;
-        }
-
         String contents = Files.readString(file.toPath(), StandardCharsets.UTF_8);
-        configuration.loadFromString(contents);
+        try {
+            if (file.equals(configFile)) {
+                validateTimerIds(contents);
+            }
+            configuration.loadFromString(contents);
+        } catch (InvalidConfigurationException ex) {
+            throw new InvalidConfigurationException(file.getName() + ": " + ex.getMessage(), ex);
+        }
         return configuration;
+    }
+
+    private void validateTimerIds(String contents) throws InvalidConfigurationException {
+        // Preserve literal dots in YAML keys until every timer ID has been checked.
+        YamlConfiguration yaml = new YamlConfiguration();
+        yaml.options().pathSeparator('\u001f');
+        yaml.loadFromString(contents);
+        List<String> invalid = new ArrayList<>();
+        checkIds(yaml.getConfigurationSection("timers"), invalid);
+        checkIds(yaml.getConfigurationSection("mazes"), invalid);
+        ConfigurationSection leaderboards = yaml.getConfigurationSection("leaderboards");
+        if (leaderboards != null) {
+            checkIds(leaderboards.getConfigurationSection("per_timer"), invalid);
+        }
+        if (!invalid.isEmpty()) {
+            throw new InvalidConfigurationException("Invalid timer IDs: " + String.join(", ", invalid)
+                    + ". " + TimerIdNormalizer.RULES);
+        }
+    }
+
+    private void checkIds(ConfigurationSection section, List<String> invalid) {
+        if (section == null) {
+            return;
+        }
+        Map<String, String> seen = new LinkedHashMap<>();
+        for (String key : section.getKeys(false)) {
+            String id = TimerIdNormalizer.normalize(key);
+            if (id == null) {
+                invalid.add(section.getName() + "." + key);
+            } else {
+                String existing = seen.putIfAbsent(id, key);
+                if (existing != null) {
+                    invalid.add(section.getName() + "." + key + " duplicates " + existing);
+                }
+            }
+        }
     }
 
     private void targetToFile(YamlConfiguration configuration, File targetFile) throws IOException {

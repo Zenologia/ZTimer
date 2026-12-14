@@ -37,8 +37,13 @@ public class ZTimerPlugin extends JavaPlugin {
             return;
         }
 
-        saveDefaultConfig();
-        this.configManager = new ConfigManager(this);
+        try {
+            this.configManager = new ConfigManager(this);
+        } catch (IllegalStateException ex) {
+            getLogger().severe(ex.getMessage());
+            Bukkit.getPluginManager().disablePlugin(this);
+            return;
+        }
 
         try {
             this.storage = Storage.create(this, configManager);
@@ -77,7 +82,9 @@ public class ZTimerPlugin extends JavaPlugin {
         if (placeholderExpansion != null) {
             placeholderExpansion.unregister();
         }
-        if (storage != null) {
+        if (timerManager != null) {
+            timerManager.shutdown();
+        } else if (storage != null) {
             storage.shutdown();
         }
         getLogger().info("ZTimer disabled.");

@@ -35,7 +35,7 @@ Designed for performance, flexibility, and admin control, it tracks active runs,
 
 ## Requirements
 - Paper 1.21.10+
-- Java 17+
+- Java 21 for Paper 1.21.10 and 1.21.11, or Java 25 for Paper 26.x. The plugin targets Java 17 bytecode.
 - PlaceholderAPI
 - One storage backend:
   - YAML (default for new installs)
@@ -136,8 +136,10 @@ debug:
 ```
 
 ### Notes
+- `formatting.time_pattern` defaults to `mm:ss`. A run lasting one hour, one minute and one second shows as `61:01`. Set it to `HH:mm:ss` to show `01:01:01` instead.
 - `config_version` is managed by the plugin and is used for one-time upgrade syncs.
-- Timer IDs are defined by the keys under `timers`.
+- Timer IDs are defined under `timers`. Use 1 to 64 characters. Letters (A-Z), numbers, underscores and hyphens are allowed. IDs are case-insensitive.
+- PlaceholderAPI reserves the prefixes `global_`, `millis_` and `seconds_`. If an existing ID starts with one of them, choose a new ID before upgrading. ZTimer won't rename stored scores for you.
 - Admin commands reject timer IDs that are not listed under `timers`, even if the same ID appears under `mazes` or `leaderboards.per_timer`.
 - `mazes.<timerId>.exit_location` controls where players are teleported on cancel or relog handling.
 - Legacy `mazes.<timerId>.relog-commands` and `mazes.<timerId>.logout-commands` are migrated into `timers.<timerId>` on upgrade.
@@ -157,6 +159,7 @@ shared:
   all_players: "all players"
 
 errors:
+  reload_failed: "Could not reload ZTimer. Check the server log. The previous settings are still in use."
   no_permission: "You do not have permission."
   timer_not_running: "Timer &e%timer%&7 is not running for &b%player%&7."
   invalid_timer_id: "Timer ID &e%timer%&7 is not configured under timers."
@@ -307,7 +310,7 @@ Examples:
 
 ## Testing
 
-For a full admin-friendly verification pass, see [TESTING.md](./TESTING.md).
+See the [ZTimer 1.4.1 testing guide](https://github.com/Zenologia/ZTimer/blob/1.4.1/TESTING.md) for commands and expected results.
 
 ---
 
