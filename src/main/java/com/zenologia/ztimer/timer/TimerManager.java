@@ -37,7 +37,7 @@ public class TimerManager {
     private final Map<String, Map<UUID, Long>> bestTimeCache = new ConcurrentHashMap<>();
 
     // Leaderboard cache per timer
-    private final Map<String, List<LeaderboardEntry>> leaderboardCache = new ConcurrentHashMap<>();
+    private volatile Map<String, List<LeaderboardEntry>> leaderboardCache = new ConcurrentHashMap<>();
 
     public TimerManager(ZTimerPlugin plugin,
                         Storage storage,
@@ -363,6 +363,11 @@ public class TimerManager {
             }
         });
         return entries == null ? Collections.emptyList() : entries;
+    }
+
+    public void invalidateLeaderboards() {
+        // A lookup already in flight can only populate the old map.
+        leaderboardCache = new ConcurrentHashMap<>();
     }
 
     public void clearCachesForTimer(String timerId) {
