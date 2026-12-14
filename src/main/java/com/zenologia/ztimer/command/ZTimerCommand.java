@@ -92,7 +92,7 @@ public class ZTimerCommand implements CommandExecutor, TabCompleter {
 
             switch (result.getType()) {
                 case STARTED:
-                    sender.sendMessage(configManager.getPrefix()
+                    sendStartMessage(sender, target, configManager.getPrefix()
                             + configManager.getMsgStart()
                             .replace("%timer%", result.getTimerId())
                             .replace("%player%", target.getName()));
@@ -104,7 +104,7 @@ public class ZTimerCommand implements CommandExecutor, TabCompleter {
                             .replace("%player%", target.getName()));
                     break;
                 case REPLACED:
-                    sender.sendMessage(configManager.getPrefix()
+                    sendStartMessage(sender, target, configManager.getPrefix()
                             + configManager.getMsgStartReplaced()
                             .replace("%timer%", result.getTimerId())
                             .replace("%previous_timer%", result.getPreviousTimerId())
@@ -113,6 +113,13 @@ public class ZTimerCommand implements CommandExecutor, TabCompleter {
                 default:
                     break;
             }
+        }
+    }
+
+    private void sendStartMessage(CommandSender sender, Player target, String message) {
+        sender.sendMessage(message);
+        if (!target.equals(sender)) {
+            target.sendMessage(message);
         }
     }
 
