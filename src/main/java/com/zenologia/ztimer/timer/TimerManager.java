@@ -231,7 +231,17 @@ public class TimerManager {
     public void handleJoin(Player player) {
         UUID uuid = player.getUniqueId();
         String name = player.getName();
-        enqueue("update player name for " + name, () -> storage.updatePlayerName(uuid, name));
+        enqueue("update player name for " + name, () -> {
+            storage.updatePlayerName(uuid, name);
+            leaderboardCache.replaceAll((timerId, entries) -> {
+                if (entries.stream().noneMatch(entry -> entry.getPlayerUuid().equals(uuid)
+                        && !name.equals(entry.getPlayerName()))) {
+                    return entries;
+                }
+                return entries.stream().map(entry -> entry.getPlayerUuid().equals(uuid)
+                        ? new LeaderboardEntry(uuid, name, entry.getBestMillis()) : entry).toList();
+            });
+        });
 
         PendingTeleport pt = pendingTeleportManager.consumePendingTeleport(player.getUniqueId());
         if (pt != null) {
