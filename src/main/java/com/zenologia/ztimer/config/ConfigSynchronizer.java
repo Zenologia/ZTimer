@@ -4,6 +4,7 @@ import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
 import java.time.LocalDateTime;
@@ -280,8 +281,17 @@ final class ConfigSynchronizer {
         targetToFile(plan.targetConfig, plan.tempFile);
 
         if (plan.targetExists) {
-            plan.backupFile = new File(dataFolder, plan.targetFile.getName() + ".bak-" + timestamp);
-            Files.copy(plan.targetFile.toPath(), plan.backupFile.toPath(), StandardCopyOption.REPLACE_EXISTING);
+            String name = plan.targetFile.getName() + ".bak-" + timestamp;
+            for (int i = 0; ; i++) {
+                File backup = new File(dataFolder, i == 0 ? name : name + "-" + i);
+                try {
+                    Files.copy(plan.targetFile.toPath(), backup.toPath());
+                    plan.backupFile = backup;
+                    break;
+                } catch (FileAlreadyExistsException ignored) {
+                    // Another migration ran in the same second.
+                }
+            }
         }
     }
 
