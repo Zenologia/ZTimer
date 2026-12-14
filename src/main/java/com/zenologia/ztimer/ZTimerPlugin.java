@@ -77,7 +77,9 @@ public class ZTimerPlugin extends JavaPlugin {
         if (placeholderExpansion != null) {
             placeholderExpansion.unregister();
         }
-        if (storage != null) {
+        if (timerManager != null) {
+            timerManager.shutdown();
+        } else if (storage != null) {
             storage.shutdown();
         }
         getLogger().info("ZTimer disabled.");

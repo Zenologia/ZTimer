@@ -183,18 +183,7 @@ public class ZTimerCommand implements CommandExecutor, TabCompleter {
         }
 
         if (args.length == 3 && args[2].equalsIgnoreCase("confirm")) {
-            Bukkit.getScheduler().runTaskAsynchronously(ZTimerPlugin.getInstance(), () -> {
-                try {
-                    ZTimerPlugin.getInstance().getStorage().resetBestTimeForTimer(timerId);
-                    ZTimerPlugin.getInstance().getTimerManager().clearCachesForTimer(timerId);
-                    ZTimerPlugin.getInstance().getTimerManager().refreshLeaderboardCache(timerId);
-                } catch (Exception ex) {
-                    if (configManager.isDebugEnabled() && configManager.isDebugLogDbErrors()) {
-                        ZTimerPlugin.getInstance().getLogger().severe("Error resetting all times for timer '" + timerId + "': " + ex.getMessage());
-                        ex.printStackTrace();
-                    }
-                }
-            });
+            timerManager.resetAllTimes(timerId);
             sender.sendMessage(configManager.getPrefix()
                     + configManager.getMsgResetSuccessGlobal()
                     .replace("%timer%", timerId)
