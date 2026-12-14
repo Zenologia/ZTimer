@@ -310,7 +310,7 @@ Examples:
 
 ## Testing
 
-For a full admin-friendly verification pass, see [TESTING.md](./TESTING.md).
+See the [ZTimer 1.4.1 testing guide](https://github.com/Zenologia/ZTimer/blob/1.4.1/TESTING.md) for commands and expected results.
 
 ---
 
