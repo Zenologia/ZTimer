@@ -66,7 +66,7 @@ public class ZTimerCommand implements CommandExecutor, TabCompleter {
             return;
         }
 
-        if (args.length < 3) {
+        if (args.length != 3) {
             sender.sendMessage(configManager.getPrefix() + configManager.getMsgUsageStart());
             return;
         }
